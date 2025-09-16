@@ -1,39 +1,45 @@
+// src/components/Header.jsx
 import React, { useState, useRef, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { logout } from "../store/authSlice";
-import {
-  fetchNotifications,
-  clearNotifications,
-} from "../store/notificationsSlice";
+import { logout as logoutRedux } from "../store/authSlice";
+import { fetchNotifications, clearNotifications } from "../store/notificationsSlice";
 import { FiBell, FiUser, FiLogOut, FiSettings } from "react-icons/fi";
 import LoadingSpinner from "./ui/LoadingSpinner";
+import { useAuth } from "../components/auth/AuthProvider";
 import "../styles/Header.css";
 
 const Header = () => {
-  const user = useSelector((state) => state.auth.user);
-  const token = useSelector((state) => state.auth.token);
-  const userRole = useSelector((state) => state.auth.userRole);
+  // 🔐 Single source of truth for auth
+  const { session, user, profile, role, accessToken, signOut } = useAuth();
+
+  // Keep using Redux for notifications (unchanged)
   const hasUnreadNotifications = useSelector(
     (state) => state.notifications.hasUnreadNotifications
   );
+
+  const dispatch = useDispatch();
+  const navigate = useNavigate();
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [showLogoutModal, setShowLogoutModal] = useState(false);
-  const [isMobile, setIsMobile] = useState(window.innerWidth < 769);
+  const [isMobile, setIsMobile] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return window.innerWidth < 769;
+  });
 
   const dropdownRef = useRef(null);
-  const navigate = useNavigate();
-  const dispatch = useDispatch();
 
+  // Resize listener
   useEffect(() => {
     const handleResize = () => setIsMobile(window.innerWidth < 769);
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
+  // Close account dropdown when clicking outside
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
@@ -44,6 +50,7 @@ const Header = () => {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  // Close drawer when clicking outside
   useEffect(() => {
     const handleClickOutsideDrawer = (event) => {
       const drawer = document.querySelector(".slide-drawer");
@@ -65,33 +72,39 @@ const Header = () => {
     };
   }, [drawerOpen]);
 
-  // ✅ Fetch notifications when user logs in
+  // ✅ Fetch notifications when a real session exists
   useEffect(() => {
-    if (token && user?._id) {
+    if (session && (user?.id || profile?.id)) {
       dispatch(fetchNotifications());
     }
-  }, [token, user?._id, dispatch]);
+  }, [dispatch, session, user?.id, profile?.id]);
 
   const openLogoutModal = () => setShowLogoutModal(true);
   const closeLogoutModal = () => setShowLogoutModal(false);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     setLoading(true);
     setShowLogoutModal(false);
-    setTimeout(() => {
-      dispatch(logout());
-      dispatch(clearNotifications()); // ✅ Clears red dot on logout
+
+    // Sign out from Supabase and clear local app state
+    try {
+      await signOut(); // AuthProvider signOut()
+    } finally {
+      dispatch(clearNotifications());
+      // Keep Redux auth slice coherent for any legacy consumers
+      dispatch(logoutRedux());
       localStorage.removeItem("user");
       sessionStorage.removeItem("user");
       setDropdownOpen(false);
       setDrawerOpen(false);
       setLoading(false);
       navigate("/login");
-    }, 1500);
+    }
   };
 
   const getProfileLink = () => {
-    switch (userRole) {
+    const r = (role || "").toLowerCase();
+    switch (r) {
       case "candidate":
         return "/candidate/profile";
       case "recruiter":
@@ -103,11 +116,25 @@ const Header = () => {
     }
   };
 
+  const displayName =
+    profile?.firstName ||
+    user?.user_metadata?.firstName ||
+    profile?.email ||
+    user?.email ||
+    "User";
+
   const getInitials = () => {
-    const first = user?.profile?.firstName || "";
-    const last = user?.profile?.lastName || "";
-    return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
+    const first =
+      profile?.firstName ||
+      user?.user_metadata?.firstName ||
+      (profile?.email || user?.email || "").split("@")[0];
+    const last = profile?.lastName || user?.user_metadata?.lastName || "";
+    const a = (first || "").trim().charAt(0);
+    const b = (last || "").trim().charAt(0);
+    return (a + b || (first || "U").slice(0, 2)).toUpperCase();
   };
+
+  const isAuthed = !!session;
 
   return (
     <>
@@ -120,30 +147,23 @@ const Header = () => {
           </Link>
 
           {!isMobile && (
-            <nav className="nav">
+            <nav className="nav">{/* right-aligned via CSS */}
               <Link to="/notifications" className="icon notification-wrapper">
                 <FiBell />
-                {hasUnreadNotifications && (
-                  <span className="notification-dot" />
-                )}
+                {hasUnreadNotifications && <span className="notification-dot" />}
               </Link>
 
-              {process.env.NODE_ENV === "development" && (
-                <Link to="/role-switcher" className="icon dev-tools-link">
-                  🔧 Dev
-                </Link>
-              )}
-
-              {token ? (
+              {isAuthed ? (
                 <div className="account-container" ref={dropdownRef}>
                   <button
-                    className="account-link"
+                    className="account-link welcome-pill"
                     onClick={() => setDropdownOpen(!dropdownOpen)}
+                    aria-haspopup="menu"
+                    aria-expanded={dropdownOpen}
                   >
-                    <FiUser />
+                    <FiUser className="pill-icon" />
                     <span className="user-name">
-                      Welcome,{" "}
-                      <strong>{user?.profile?.firstName || user?.email}</strong>
+                      Welcome, <strong>{displayName}</strong>
                     </span>
                   </button>
 
@@ -164,15 +184,14 @@ const Header = () => {
                         </span>
                         Notifications
                       </button>
+
                       {getProfileLink() && (
                         <Link to={getProfileLink()} className="dropdown-item">
                           <FiSettings /> Profile
                         </Link>
                       )}
-                      <button
-                        className="dropdown-item"
-                        onClick={openLogoutModal}
-                      >
+
+                      <button className="dropdown-item" onClick={openLogoutModal}>
                         <FiLogOut /> Logout
                       </button>
                     </div>
@@ -187,23 +206,20 @@ const Header = () => {
             </nav>
           )}
 
-          {isMobile && token && (
+          {isMobile && isAuthed && (
             <>
               <button
                 className="user-circle"
                 onClick={() => setDrawerOpen(!drawerOpen)}
               >
                 <span className="initials">{getInitials()}</span>
-                {hasUnreadNotifications && (
-                  <span className="notification-dot" />
-                )}
+                {hasUnreadNotifications && <span className="notification-dot" />}
               </button>
 
               <div className={`slide-drawer ${drawerOpen ? "open" : ""}`}>
                 <div className="drawer-content">
-                  <p className="drawer-greeting">
-                    Welcome, {user?.profile?.firstName}
-                  </p>
+                  <p className="drawer-greeting">Welcome, {displayName}</p>
+
                   <button
                     className="drawer-item notification-button"
                     onClick={() => {
@@ -231,6 +247,7 @@ const Header = () => {
                       <FiSettings /> Profile
                     </button>
                   )}
+
                   <button className="drawer-item" onClick={openLogoutModal}>
                     <FiLogOut /> Logout
                   </button>

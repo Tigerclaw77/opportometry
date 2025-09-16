@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import axios from "axios";
+import api from "../utils/api";
 
 const RecommendedJobs = () => {
   const [recommendedJobs, setRecommendedJobs] = useState([]);
@@ -14,7 +14,7 @@ const RecommendedJobs = () => {
     setLoading(true);
     setError("");
     try {
-      const response = await axios.get("http://localhost:5000/recommend-jobs", {
+      const response = await api.get("http://localhost:5000/recommend-jobs", {
         headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
       });
       setRecommendedJobs(response.data);

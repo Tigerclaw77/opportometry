@@ -1,44 +1,28 @@
-// // import axios from "axios";
+// frontend/src/utils/api.js
+import axios from "axios";
+import { supabase } from "./supabaseClient";
 
-// // const axiosInstance = axios.create({
-// //   baseURL: "http://localhost:5000",
-// // });
+const api = axios.create({
+  baseURL: process.env.REACT_APP_API_BASE || "/api",
+});
 
-// // axiosInstance.interceptors.request.use((config) => {
-// //   const token = localStorage.getItem("token");
-// //   if (token) {
-// //     config.headers.Authorization = `Bearer ${token}`;
-// //   }
-// //   return config;
-// // });
+// Attach latest Supabase access token to every request
+api.interceptors.request.use(async (config) => {
+  const { data } = await supabase.auth.getSession();
+  const token = data?.session?.access_token;
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
 
-// // export default axiosInstance;
+// If the backend says 401, sign out locally (optional)
+api.interceptors.response.use(
+  (r) => r,
+  async (err) => {
+    if (err?.response?.status === 401) {
+      try { await supabase.auth.signOut(); } catch {}
+    }
+    return Promise.reject(err);
+  }
+);
 
-// import axios from "axios";
-
-// // Check if you're in development mode (you can use `devMode` from localStorage or state)
-// const isDevMode = process.env.REACT_APP_DEV_MODE === "true" || localStorage.getItem("devMode") === "true";
-
-// // Create an Axios instance with the base URL
-// const axiosInstance = axios.create({
-//   baseURL: "http://localhost:5000", // Your backend API base URL
-// });
-
-// // Add request interceptor to conditionally include the Authorization header
-// axiosInstance.interceptors.request.use(
-//   (config) => {
-//     // Only add Authorization header if NOT in dev mode
-//     if (!isDevMode) {
-//       const token = localStorage.getItem("token");
-//       if (token) {
-//         config.headers.Authorization = `Bearer ${token}`;
-//       }
-//     }
-//     return config;
-//   },
-//   (error) => {
-//     return Promise.reject(error);
-//   }
-// );
-
-// export default axiosInstance;
+export default api;

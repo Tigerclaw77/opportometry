@@ -1,57 +1,110 @@
-import React from "react";
-import { useSelector } from "react-redux";
-import { Navigate } from "react-router-dom";
+// src/ProtectedRoute.jsx
+import React, { useEffect, useState } from "react";
+import { Navigate, useLocation } from "react-router-dom";
+import { supabase } from "./utils/supabaseClient";
+import { getRoleTier } from "./utils/getRoleTier";
 
-const ProtectedRoute = ({
+/**
+ * Minimal route guard:
+ * - Reads session from Supabase directly.
+ * - Resolves role (and optionally tier) via getRoleTier().
+ * - Admin bypass.
+ * - Preserves ?next= on redirect.
+ * - No external providers. No styling changes.
+ */
+export default function ProtectedRoute({
   children,
   allowedUserRoles = [],
   allowedTiers = [],
-}) => {
-  const isDevMode =
-    process.env.NODE_ENV === "development" ||
-    process.env.REACT_APP_DEV_MODE === "true" ||
-    localStorage.getItem("devMode") === "true";
+}) {
+  const loc = useLocation();
+  const [ready, setReady] = useState(false);
+  const [authed, setAuthed] = useState(false);
+  const [role, setRole] = useState(null);
+  const [tier, setTier] = useState(null);
 
-  const reduxUser = useSelector((state) => state.auth.user);
+  const needsTier = allowedTiers.length > 0;
 
-  // ✅ Fallback to dev-mode user if needed
-  const user = isDevMode
-    ? { userRole: "admin", tier: "premium" }
-    : reduxUser;
+  useEffect(() => {
+    let alive = true;
 
-  console.log("🔐 ProtectedRoute check");
-  console.log("User:", user);
-  console.log("Allowed roles:", allowedUserRoles);
-  console.log("Allowed tiers:", allowedTiers);
+    async function load() {
+      // 1) Session
+      const { data } = await supabase.auth.getSession();
+      if (!alive) return;
 
-  if (!user) {
-    console.log("❌ No user: redirecting to /login");
-    return <Navigate to="/login" replace />;
+      if (!data?.session) {
+        setAuthed(false);
+        setReady(true);
+        return;
+      }
+
+      // 2) Role (and tier if requested)
+      try {
+        const rt = await getRoleTier(); // expected { role, tier }
+        if (!alive) return;
+
+        setAuthed(true);
+        setRole(rt?.role ? String(rt.role).toLowerCase() : null);
+        setTier(rt?.tier ? String(rt.tier).toLowerCase() : null);
+      } catch {
+        if (!alive) return;
+        setAuthed(true);
+        setRole(null);
+        setTier(null);
+      } finally {
+        if (alive) setReady(true);
+      }
+    }
+
+    load();
+    const sub = supabase.auth.onAuthStateChange((_evt, session) => {
+      if (!alive) return;
+      if (!session) {
+        setAuthed(false);
+        setRole(null);
+        setTier(null);
+        setReady(true);
+      } else {
+        // re-run load to refresh role/tier
+        load();
+      }
+    });
+
+    return () => {
+      alive = false;
+      sub.data?.subscription?.unsubscribe?.();
+    };
+  }, [needsTier]);
+
+  // Wait until we definitively know session/role
+  if (!ready) return null;
+
+  // Not authenticated → bounce to login with ?next=
+  if (!authed) {
+    const next = encodeURIComponent(loc.pathname + loc.search);
+    return <Navigate to={`/login?next=${next}`} replace />;
   }
 
-  if (user.userRole === "admin") {
-    console.log("✅ Admin override: access granted");
-    return children;
-  }
+  // If role hasn’t resolved yet, pause to avoid mis-routing
+  if (!role) return null;
 
+  // Admin bypass
+  if (role === "admin") return children;
+
+  // Role gating
   const roleAllowed =
-    allowedUserRoles.length === 0 || allowedUserRoles.includes(user.userRole);
+    allowedUserRoles.length === 0 ||
+    allowedUserRoles.map((r) => r.toLowerCase()).includes(role);
 
+  // Tier gating (only if requested)
   const tierAllowed =
-    allowedTiers.length === 0 || allowedTiers.includes(user.tier);
+    allowedTiers.length === 0 ||
+    (tier ? allowedTiers.map((t) => t.toLowerCase()).includes(tier) : false);
 
-  if (!roleAllowed) {
-    console.log(`❌ Blocked: userRole "${user.userRole}" not allowed`);
+  if (!roleAllowed || !tierAllowed) {
     return <Navigate to="/unauthorized" replace />;
   }
 
-  if (!tierAllowed) {
-    console.log(`❌ Blocked: tier "${user.tier}" not allowed`);
-    return <Navigate to="/unauthorized" replace />;
-  }
-
-  console.log("✅ Access granted");
   return children;
-};
-
-export default ProtectedRoute;
+}

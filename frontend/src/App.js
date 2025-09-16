@@ -1,9 +1,20 @@
-import React, { useEffect } from "react";
-import { BrowserRouter as Router, Route, Routes } from "react-router-dom";
+// App.jsx
+import React, { useEffect, useState } from "react";
+import {
+  BrowserRouter as Router,
+  Route,
+  Routes,
+  useLocation,
+  Navigate,
+  useNavigate,
+} from "react-router-dom";
 import { useDispatch } from "react-redux";
 
 import { fetchUserSession } from "./store/authSlice";
-import { fetchNotifications, clearNotifications } from "./store/notificationsSlice";
+import {
+  fetchNotifications,
+  clearNotifications,
+} from "./store/notificationsSlice";
 import { fetchUserJobData } from "./store/jobSlice";
 
 import Login from "./components/Login";
@@ -31,20 +42,121 @@ import AddJob from "./components/Recruiter/AddJob";
 import EditJob from "./components/Recruiter/EditJob";
 import ProtectedRoute from "./ProtectedRoute";
 import Unauthorized from "./components/Unauthorized";
+import ManualOverride from "./components/ManualOverride.jsx";
 import Footer from "./components/Footer";
-import RoleSwitcher from "./components/RoleSwitcher";
+
+// 🔑 Single source of truth for auth/session/profile
+import AuthProvider, { useAuth } from "./components/auth/AuthProvider";
 
 import "./styles.css";
 import "./styles/forms.css";
+/* 👇 ensure this is the LAST stylesheet import so our overrides always win */
+import "./styles/overrides.css";
 
-function App() {
-  const dispatch = useDispatch();
+/** Dim background on content pages, keep Home + auth pages bright */
+function RouteDimming() {
+  const { pathname } = useLocation();
 
-  // Session + notifications bootstrap
   useEffect(() => {
-    dispatch(fetchUserSession())
-      .unwrap()
-      .then((res) => {
+    const b = document.body;
+    b.classList.remove("dim-bg", "dim-strong");
+
+    if (pathname === "/") return; // Home stays bright
+    b.classList.add("dim-bg");
+  }, [pathname]);
+
+  return null;
+}
+
+/** Disable browser autofill globally (MVP-friendly; can remove later) */
+function AutoFillPatch() {
+  useEffect(() => {
+    const apply = (root = document) => {
+      root
+        .querySelectorAll("form")
+        .forEach((f) => f.setAttribute("autocomplete", "off"));
+      root
+        .querySelectorAll('input[type="password"]')
+        .forEach((i) => i.setAttribute("autocomplete", "new-password"));
+      root
+        .querySelectorAll('input[type="email"]')
+        .forEach((i) => i.setAttribute("autocomplete", "new-email"));
+      root
+        .querySelectorAll('input[name*="first" i], input[name*="last" i]')
+        .forEach((i) => i.setAttribute("autocomplete", "off"));
+    };
+
+    apply();
+
+    const mo = new MutationObserver((muts) => {
+      for (const m of muts) {
+        if (m.addedNodes && m.addedNodes.length) {
+          m.addedNodes.forEach((n) => {
+            if (n.nodeType === 1) apply(n);
+          });
+        }
+      }
+    });
+
+    mo.observe(document.documentElement, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, []);
+
+  return null;
+}
+
+/**
+ * PublicOnlyRoute
+ * - If logged in, redirects away from auth pages.
+ * - If not logged in, renders children.
+ */
+function PublicOnlyRoute({ children }) {
+  const { session, loading, role } = useAuth();
+
+  if (loading) return null; // wait for session to resolve
+  if (session) {
+    // If we don't know role yet, just park at Home; private pages will route correctly once role is loaded.
+    const dest =
+      role === "recruiter"
+        ? "/recruiter/dashboard"
+        : role === "candidate"
+        ? "/candidate/dashboard"
+        : role === "admin"
+        ? "/admin"
+        : "/";
+    return <Navigate to={dest} replace />;
+  }
+  return children;
+}
+
+/**
+ * AppShell
+ * - Waits for AuthProvider to finish loading session once.
+ * - Bootstraps Redux slices AFTER a real session exists (prevents loops/flicker).
+ * - Renders all routes.
+ */
+function AppShell() {
+  const dispatch = useDispatch();
+  const { session, loading } = useAuth();
+  const [bootstrapped, setBootstrapped] = useState(false);
+
+  // Session-gated bootstrap: only fetch user/notifications when a real session exists
+  useEffect(() => {
+    let mounted = true;
+
+    async function run() {
+      if (loading) return; // wait for AuthProvider
+      if (!session) {
+        // signed-out: clear any user-specific state and render public routes
+        dispatch(clearNotifications());
+        if (mounted) setBootstrapped(true);
+        return;
+      }
+
+      try {
+        // hydrate your Redux auth slice + fetch user-linked data once
+        const res = await dispatch(fetchUserSession()).unwrap();
+
         if (res?.user) {
           dispatch(fetchNotifications());
           dispatch(
@@ -58,35 +170,92 @@ function App() {
         } else {
           dispatch(clearNotifications());
         }
-      })
-      .catch(() => {
+      } catch {
         dispatch(clearNotifications());
-      });
-  }, [dispatch]);
+      } finally {
+        if (mounted) setBootstrapped(true);
+      }
+    }
+
+    run();
+    return () => {
+      mounted = false;
+    };
+  }, [dispatch, session, loading]);
+
+  // Prevent header/user flicker before we know the real session state
+  if (loading || !bootstrapped) return null;
 
   return (
     <Router>
       <div className="App">
         <Header />
-        <div className="bg-dimmer"></div>
+
+        {/* Controllers */}
+        <RouteDimming />
+        <AutoFillPatch />
+        <div className="bg-dimmer" />
+
         <div className="main-content">
           <Routes>
             {/* Public Routes */}
             <Route path="/" element={<Home />} />
-            <Route path="/login" element={<Login />} />
+
+            {/* Auth pages are public-only to avoid the "logged in but see login again" loop */}
+            <Route
+              path="/login"
+              element={
+                <PublicOnlyRoute>
+                  <Login />
+                </PublicOnlyRoute>
+              }
+            />
             <Route path="/logout" element={<Logout />} />
-            <Route path="/email-verification" element={<CheckYourEmail />} />
-            <Route path="/verify-email" element={<VerifyEmail />} />
-            <Route path="/forgot-password" element={<ForgotPassword />} />
-            <Route path="/reset-password" element={<ResetPassword />} />
+            <Route
+              path="/email-verification"
+              element={
+                <PublicOnlyRoute>
+                  <CheckYourEmail />
+                </PublicOnlyRoute>
+              }
+            />
+            <Route
+              path="/verify-email"
+              element={
+                <PublicOnlyRoute>
+                  <VerifyEmail />
+                </PublicOnlyRoute>
+              }
+            />
+            <Route
+              path="/forgot-password"
+              element={
+                <PublicOnlyRoute>
+                  <ForgotPassword />
+                </PublicOnlyRoute>
+              }
+            />
+            <Route
+              path="/reset-password"
+              element={
+                <PublicOnlyRoute>
+                  <ResetPassword />
+                </PublicOnlyRoute>
+              }
+            />
+
+            {/* Open job search page */}
             <Route path="/jobs" element={<JobList />} />
+
             <Route path="/unauthorized" element={<Unauthorized />} />
 
             {/* Shared Profile */}
             <Route
               path="/profile"
               element={
-                <ProtectedRoute allowedUserRoles={["admin", "recruiter", "candidate"]}>
+                <ProtectedRoute
+                  allowedUserRoles={["admin", "recruiter", "candidate"]}
+                >
                   <Profile />
                 </ProtectedRoute>
               }
@@ -110,6 +279,15 @@ function App() {
               }
             />
             <Route
+              path="/admin/addjob"
+              element={
+                <ProtectedRoute allowedUserRoles={["admin"]}>
+                  <AddJob />
+                </ProtectedRoute>
+              }
+            />
+
+            <Route
               path="/users"
               element={
                 <ProtectedRoute allowedUserRoles={["admin"]}>
@@ -119,7 +297,14 @@ function App() {
             />
 
             {/* Recruiter Routes */}
-            <Route path="/recruiter/register" element={<RecruiterRegistration />} />
+            <Route
+              path="/recruiter/register"
+              element={
+                <PublicOnlyRoute>
+                  <RecruiterRegistration />
+                </PublicOnlyRoute>
+              }
+            />
             <Route
               path="/recruiter/dashboard"
               element={
@@ -154,7 +339,14 @@ function App() {
             />
 
             {/* Candidate Routes */}
-            <Route path="/candidate/register" element={<CandidateRegistration />} />
+            <Route
+              path="/candidate/register"
+              element={
+                <PublicOnlyRoute>
+                  <CandidateRegistration />
+                </PublicOnlyRoute>
+              }
+            />
             <Route
               path="/candidate/dashboard"
               element={
@@ -189,12 +381,23 @@ function App() {
                 </ProtectedRoute>
               }
             />
-            <Route path="/role-switcher" element={<RoleSwitcher />} />
+
+            <Route path="/manual-override" element={<ManualOverride />} />
           </Routes>
         </div>
+
         <Footer />
       </div>
     </Router>
+  );
+}
+
+function App() {
+  // Wrap the whole app with the AuthProvider so everyone shares the SAME session state
+  return (
+    <AuthProvider>
+      <AppShell />
+    </AuthProvider>
   );
 }
 

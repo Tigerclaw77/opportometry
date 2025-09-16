@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import axios from "axios";
+import api from "../utils/api";
 
 const JobStats = () => {
   const [jobStats, setJobStats] = useState([]);
@@ -14,7 +14,7 @@ const JobStats = () => {
     setLoading(true);
     setError("");
     try {
-      const response = await axios.get("http://localhost:5000/jobs/saved-count", {
+      const response = await api.get("http://localhost:5000/jobs/saved-count", {
         headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
       });
       setJobStats(response.data);

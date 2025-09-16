@@ -1,10 +1,10 @@
 // src/components/ForgotPassword.jsx
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 import * as Yup from "yup";
 import { useNavigate } from "react-router-dom";
-import { Button, Paper, Container, Typography } from "@mui/material";
+import { Button, Paper, Container, Typography, Alert } from "@mui/material";
 import { supabase } from "../utils/supabaseClient";
 import "../styles/forms.css";
 import GlassTextField from "./ui/GlassTextField";
@@ -23,18 +23,41 @@ export default function ForgotPassword() {
     formState: { errors, isSubmitting },
   } = useForm({ resolver: yupResolver(schema) });
 
+  const [banner, setBanner] = useState(null); // { severity: 'success'|'error', message: string }
+  const redirectTimer = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimer.current) clearTimeout(redirectTimer.current);
+    };
+  }, []);
+
   const onSubmit = async ({ email }) => {
+    const normalized = email.trim().toLowerCase();
     try {
-      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      const { error } = await supabase.auth.resetPasswordForEmail(normalized, {
         redirectTo: `${base}/reset-password`,
       });
-      if (error) throw error;
 
-      alert("If an account exists for this email, a password-reset link has been sent.");
-      navigate("/login");
+      if (error) {
+        const msg = (error.message || "").toLowerCase();
+        // Show real config issues (e.g., redirect not allow-listed)
+        if (msg.includes("not allowed") || msg.includes("invalid redirect") || msg.includes("url")) {
+          setBanner({ severity: "error", message: error.message });
+          return;
+        }
+        // Otherwise fall through to generic success UX (account-enumeration safe)
+      }
+
+      setBanner({
+        severity: "success",
+        message: "If an account exists for this email, a password-reset link has been sent.",
+      });
+
+      // Redirect after message has been visible for a moment
+      redirectTimer.current = setTimeout(() => navigate("/login"), 4500);
     } catch (err) {
-      console.error("Forgot password error:", err);
-      alert(err?.message || "An error occurred.");
+      setBanner({ severity: "error", message: err?.message || "An unexpected error occurred." });
     }
   };
 
@@ -44,6 +67,16 @@ export default function ForgotPassword() {
         <Typography variant="h4" align="center" gutterBottom>
           Forgot Password
         </Typography>
+
+        {banner && (
+          <Alert
+            severity={banner.severity}
+            variant="filled"
+            sx={{ mb: 2 }}
+          >
+            {banner.message}
+          </Alert>
+        )}
 
         <form onSubmit={handleSubmit(onSubmit)} noValidate>
           <GlassTextField

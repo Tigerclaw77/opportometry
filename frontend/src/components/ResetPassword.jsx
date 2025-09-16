@@ -1,10 +1,10 @@
 // src/components/ResetPassword.jsx
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 import * as Yup from "yup";
 import { useNavigate } from "react-router-dom";
-import { Button, Paper, Container, Typography, CircularProgress } from "@mui/material";
+import { Button, Paper, Container, Typography, CircularProgress, Alert } from "@mui/material";
 import { supabase } from "../utils/supabaseClient";
 import GlassTextField from "./ui/GlassTextField";
 import "../styles/forms.css";
@@ -19,7 +19,8 @@ const schema = Yup.object({
 export default function ResetPassword() {
   const navigate = useNavigate();
   const [phase, setPhase] = useState("loading"); // "loading" | "form" | "done" | "error"
-  const [errorMsg, setErrorMsg] = useState("");
+  const [banner, setBanner] = useState(null);     // { severity, message }
+  const redirectTimer = useRef(null);
 
   const {
     register,
@@ -29,20 +30,50 @@ export default function ResetPassword() {
   } = useForm({ resolver: yupResolver(schema) });
 
   useEffect(() => {
-    let mounted = true;
+    // Clean up any pending timers
+    return () => {
+      if (redirectTimer.current) clearTimeout(redirectTimer.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    // Handle password-recovery tokens from hash
+    // Example hash: #access_token=...&refresh_token=...&type=recovery
+    const hash = window.location.hash?.replace(/^#/, "") || "";
+    const params = new URLSearchParams(hash);
+    const access_token = params.get("access_token");
+    const refresh_token = params.get("refresh_token");
+    const type = params.get("type");
+
     (async () => {
-      const { error } = await supabase.auth.exchangeCodeForSession(window.location.href);
-      if (!mounted) return;
-      if (error) {
+      try {
+        if (access_token && refresh_token && type === "recovery") {
+          const { error } = await supabase.auth.setSession({ access_token, refresh_token });
+          if (error) throw error;
+          setBanner({ severity: "info", message: "Enter a new password below." });
+          setPhase("form");
+          return;
+        }
+
+        // Fallback: if user already has a valid session, allow reset anyway
+        const { data } = await supabase.auth.getSession();
+        if (data?.session) {
+          setBanner({ severity: "info", message: "Enter a new password below." });
+          setPhase("form");
+          return;
+        }
+
+        // Otherwise tokens are missing/invalid
+        setBanner({
+          severity: "error",
+          message: "This reset link is invalid or expired. Please request a new password reset email.",
+        });
         setPhase("error");
-        setErrorMsg(error.message || "Invalid or expired recovery link. Please request a new email.");
-      } else {
-        setPhase("form");
+      } catch (err) {
+        setBanner({ severity: "error", message: err?.message || "Could not validate reset link." });
+        setPhase("error");
       }
     })();
-    return () => {
-      mounted = false;
-    };
   }, []);
 
   const onSubmit = async ({ newPassword }) => {
@@ -50,12 +81,15 @@ export default function ResetPassword() {
       const { error } = await supabase.auth.updateUser({ password: newPassword });
       if (error) throw error;
 
-      await supabase.auth.signOut(); // end temporary recovery session
+      await supabase.auth.signOut(); // end the temporary recovery session
       reset();
+      setBanner({ severity: "success", message: "Password updated successfully. Redirecting to login..." });
       setPhase("done");
+
+      redirectTimer.current = setTimeout(() => navigate("/login"), 2000);
     } catch (err) {
+      setBanner({ severity: "error", message: err?.message || "Password reset failed." });
       setPhase("error");
-      setErrorMsg(err?.message || "Password reset failed.");
     }
   };
 
@@ -66,15 +100,15 @@ export default function ResetPassword() {
           Reset Your Password
         </Typography>
 
+        {banner && (
+          <Alert severity={banner.severity} variant="filled" sx={{ mb: 2 }}>
+            {banner.message}
+          </Alert>
+        )}
+
         {phase === "loading" && (
           <Typography align="center" sx={{ my: 2 }}>
             <CircularProgress />
-          </Typography>
-        )}
-
-        {phase === "error" && (
-          <Typography color="error" align="center" sx={{ my: 2 }}>
-            {errorMsg}
           </Typography>
         )}
 
@@ -83,6 +117,8 @@ export default function ResetPassword() {
             <GlassTextField
               label="New Password"
               type="password"
+              enablePasswordToggle
+              autoComplete="new-password"
               {...register("newPassword")}
               error={!!errors.newPassword}
               helperText={errors.newPassword?.message}
@@ -94,6 +130,8 @@ export default function ResetPassword() {
             <GlassTextField
               label="Confirm New Password"
               type="password"
+              enablePasswordToggle
+              autoComplete="new-password"
               {...register("confirmPassword")}
               error={!!errors.confirmPassword}
               helperText={errors.confirmPassword?.message}
@@ -109,14 +147,9 @@ export default function ResetPassword() {
         )}
 
         {phase === "done" && (
-          <>
-            <Typography align="center" sx={{ my: 2 }}>
-              Your password has been updated. Please log in with your new password.
-            </Typography>
-            <Button variant="contained" className="glass-button" fullWidth onClick={() => navigate("/login")}>
-              Go to Login
-            </Button>
-          </>
+          <Typography align="center" sx={{ my: 2 }}>
+            Password changed successfully.
+          </Typography>
         )}
       </Paper>
     </Container>

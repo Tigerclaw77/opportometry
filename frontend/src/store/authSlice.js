@@ -1,59 +1,95 @@
+// frontend/src/store/authSlice.js
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
-import axios from "../utils/api";
+import { supabase } from "../utils/supabaseClient";
 import { fetchUserJobData } from "./jobSlice";
 
-// 🔄 Load from localStorage safely
-const storedUser = localStorage.getItem("user");
-let rawUser = null;
+// -------- helpers --------
+async function getRoleTier(userId, metaRole) {
+  // admin wins if set in app/user metadata
+  if (metaRole === "admin") return { role: "admin", tier: "premium" };
 
-try {
-  const parsed = storedUser ? JSON.parse(storedUser) : null;
-  rawUser = parsed && Object.keys(parsed).length > 0 ? parsed : null;
-} catch {
-  rawUser = null;
+  // recruiter entitlements
+  const { data: rec } = await supabase
+    .from("recruiter_entitlements")
+    .select("plan,status")
+    .eq("profile_id", userId)
+    .maybeSingle();
+  if (rec?.status === "active") return { role: "recruiter", tier: rec.plan || "staff" };
+
+  // candidate entitlements
+  const { data: can } = await supabase
+    .from("candidate_entitlements")
+    .select("plan,status")
+    .eq("profile_id", userId)
+    .maybeSingle();
+  if (can?.status === "active") return { role: "candidate", tier: can.plan || "free" };
+
+  // fallback
+  return { role: metaRole || "candidate", tier: "free" };
 }
 
+function safeGet(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function safeSet(key, val) {
+  try {
+    if (val === null || val === undefined) localStorage.removeItem(key);
+    else localStorage.setItem(key, val);
+  } catch {}
+}
+
+// hydrate user from LS (back-compat)
+let rawUser = null;
+try {
+  const parsed = JSON.parse(safeGet("user") || "null");
+  rawUser = parsed && Object.keys(parsed).length ? parsed : null;
+} catch { rawUser = null; }
 
 const initialState = {
-  token: localStorage.getItem("token") || null,
-  userRole: localStorage.getItem("userRole") || null,
+  token: safeGet("token") || null,
+  userRole: safeGet("userRole") || null,
   user: rawUser || null,
   status: "idle",
   error: null,
+  isAuthenticated: !!safeGet("token"),
 };
 
 /**
- * ✅ Thunk to fetch current session (used on App load or refresh)
+ * ✅ Thunk: read Supabase session/user on app boot or refresh
  */
 export const fetchUserSession = createAsyncThunk(
   "auth/fetchUserSession",
   async (_, thunkAPI) => {
     try {
-      const token = localStorage.getItem("token");
-      if (!token) return thunkAPI.rejectWithValue("No token found");
+      const { data: { session } } = await supabase.auth.getSession();
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!session || !user) return thunkAPI.rejectWithValue("No active session");
 
-      const res = await axios.get("/auth/me", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const metaRole = user?.app_metadata?.role || user?.user_metadata?.role || null;
+      const { role, tier } = await getRoleTier(user.id, metaRole);
 
-      const user = res.data;
-      const {
-        savedJobs = [],
-        appliedJobs = [],
-        recruiterJobs = [],
-        hiddenJobs = [],
-      } = user;
+      const shapedUser = {
+        id: user.id,
+        email: user.email,
+        isVerified: !!user.email_confirmed_at,
+        userRole: role,   // keep this for places that read user.userRole
+        tier,             // AccessGate reads this
+        ...user.user_metadata, // e.g., firstName, lastName, recruiterType
+      };
 
-      // ✅ Load jobs and interactions into jobSlice
+      // (stub) load related user data here if you want, keeps your old flow alive
       thunkAPI.dispatch(
-        fetchUserJobData({ savedJobs, appliedJobs, recruiterJobs, hiddenJobs })
+        fetchUserJobData({
+          savedJobs: [],
+          appliedJobs: [],
+          recruiterJobs: [],
+          hiddenJobs: [],
+        })
       );
 
-      return { user, token };
+      return { token: session.access_token, user: shapedUser };
     } catch (err) {
-      return thunkAPI.rejectWithValue(
-        err.response?.data?.message || "Session expired"
-      );
+      return thunkAPI.rejectWithValue(err?.message || "Failed to load session");
     }
   }
 );
@@ -62,6 +98,7 @@ const authSlice = createSlice({
   name: "auth",
   initialState,
   reducers: {
+    // Called by your login screen after supabase signInWithPassword()
     login(state, action) {
       const { token, userRole, user } = action.payload;
       state.token = token;
@@ -69,20 +106,21 @@ const authSlice = createSlice({
       state.user = user;
       state.isAuthenticated = true;
 
-      localStorage.setItem("token", token);
-      localStorage.setItem("userRole", userRole);
-      localStorage.setItem("user", JSON.stringify(user));
+      safeSet("token", token);
+      safeSet("userRole", userRole || "");
+      safeSet("user", JSON.stringify(user || {}));
     },
     logout(state) {
       state.token = null;
       state.userRole = null;
       state.user = null;
       state.status = "idle";
+      state.error = null;
       state.isAuthenticated = false;
 
-      localStorage.removeItem("token");
-      localStorage.removeItem("userRole");
-      localStorage.removeItem("user");
+      safeSet("token", null);
+      safeSet("userRole", null);
+      safeSet("user", null);
     },
   },
   extraReducers: (builder) => {
@@ -97,10 +135,9 @@ const authSlice = createSlice({
         state.userRole = action.payload.user?.userRole || null;
         state.isAuthenticated = true;
 
-        // Persist on success
-        localStorage.setItem("token", action.payload.token);
-        localStorage.setItem("userRole", action.payload.user?.userRole || "");
-        localStorage.setItem("user", JSON.stringify(action.payload.user));
+        safeSet("token", action.payload.token);
+        safeSet("userRole", action.payload.user?.userRole || "");
+        safeSet("user", JSON.stringify(action.payload.user));
       })
       .addCase(fetchUserSession.rejected, (state, action) => {
         state.status = "failed";
@@ -110,10 +147,9 @@ const authSlice = createSlice({
         state.userRole = null;
         state.isAuthenticated = false;
 
-        // Clean up on error
-        localStorage.removeItem("token");
-        localStorage.removeItem("userRole");
-        localStorage.removeItem("user");
+        safeSet("token", null);
+        safeSet("userRole", null);
+        safeSet("user", null);
       });
   },
 });

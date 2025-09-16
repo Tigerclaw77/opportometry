@@ -1,14 +1,20 @@
-import React from "react";
+import React, { useState } from "react";
 import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 import * as Yup from "yup";
 import { useNavigate } from "react-router-dom";
-import { Container, Paper, Typography, Button } from "@mui/material";
+import {
+  Container,
+  Paper,
+  Typography,
+  Button,
+  Snackbar,
+  Alert,
+} from "@mui/material";
 import GlassTextField from "../ui/GlassTextField";
 import { supabase } from "../../utils/supabaseClient";
 import "../../styles/forms.css";
 
-// Validation
 const candidateSchema = Yup.object().shape({
   firstName: Yup.string().required("First name is required."),
   lastName: Yup.string().required("Last name is required."),
@@ -30,10 +36,22 @@ export default function CandidateRegistration() {
     reset,
   } = useForm({ resolver: yupResolver(candidateSchema) });
 
+  const [toast, setToast] = useState({
+    open: false,
+    message: "",
+    severity: "info",
+    duration: 4000,
+  });
+
+  const showToast = (message, severity = "info", duration = 4000) =>
+    setToast({ open: true, message, severity, duration });
+
   const onSubmit = async (data) => {
+    const email = data.email.trim().toLowerCase();
+
     try {
       const { error } = await supabase.auth.signUp({
-        email: data.email,
+        email,
         password: data.password,
         options: {
           emailRedirectTo: `${base}/verify-email`,
@@ -44,13 +62,27 @@ export default function CandidateRegistration() {
           },
         },
       });
-      if (error) throw error;
 
-      alert("Registration successful! Please check your email to verify your account.");
+      if (error) {
+        const msg = (error.message || "").toLowerCase();
+        if (error.status === 400 || msg.includes("already") || msg.includes("exists")) {
+          await supabase.auth
+            .resend({
+              type: "signup",
+              email,
+              options: { emailRedirectTo: `${base}/verify-email` },
+            })
+            .catch(() => {});
+        } else {
+          throw error;
+        }
+      }
+
+      showToast("If that email exists, we’ve sent a verification link.", "success");
       reset();
       navigate("/login");
     } catch (err) {
-      alert(err.message || "Registration failed. Please try again.");
+      showToast(err?.message || "Registration failed. Please try again.", "error");
     }
   };
 
@@ -61,10 +93,30 @@ export default function CandidateRegistration() {
           Candidate Registration
         </Typography>
 
-        <form onSubmit={handleSubmit(onSubmit)} noValidate>
+        {/* autofill suppression: off + honeypots */}
+        <form onSubmit={handleSubmit(onSubmit)} noValidate autoComplete="off">
+          {/* Honeypots (hidden) to defeat browser autofill heuristics */}
+          <input
+            type="text"
+            name="username"
+            autoComplete="username"
+            aria-hidden="true"
+            tabIndex={-1}
+            style={{ display: "none" }}
+          />
+          <input
+            type="password"
+            name="password"
+            autoComplete="new-password"
+            aria-hidden="true"
+            tabIndex={-1}
+            style={{ display: "none" }}
+          />
+
           <GlassTextField
             label="First Name"
             {...register("firstName")}
+            autoComplete="off"
             error={!!errors.firstName}
             helperText={errors.firstName?.message}
             fullWidth
@@ -75,6 +127,7 @@ export default function CandidateRegistration() {
           <GlassTextField
             label="Last Name"
             {...register("lastName")}
+            autoComplete="off"
             error={!!errors.lastName}
             helperText={errors.lastName?.message}
             fullWidth
@@ -86,6 +139,7 @@ export default function CandidateRegistration() {
             label="Email"
             type="email"
             {...register("email")}
+            autoComplete="new-email"
             error={!!errors.email}
             helperText={errors.email?.message}
             fullWidth
@@ -96,7 +150,9 @@ export default function CandidateRegistration() {
           <GlassTextField
             label="Password"
             type="password"
+            enablePasswordToggle
             {...register("password")}
+            autoComplete="new-password"
             error={!!errors.password}
             helperText={errors.password?.message}
             fullWidth
@@ -107,7 +163,9 @@ export default function CandidateRegistration() {
           <GlassTextField
             label="Confirm Password"
             type="password"
+            enablePasswordToggle
             {...register("confirmPassword")}
+            autoComplete="new-password"
             error={!!errors.confirmPassword}
             helperText={errors.confirmPassword?.message}
             fullWidth
@@ -126,6 +184,23 @@ export default function CandidateRegistration() {
           </Button>
         </form>
       </Paper>
+
+      <Snackbar
+        open={toast.open}
+        autoHideDuration={toast.duration}
+        onClose={() => setToast((t) => ({ ...t, open: false })) }
+        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+      >
+        <Alert
+          elevation={6}
+          variant="filled"
+          severity={toast.severity}
+          onClose={() => setToast((t) => ({ ...t, open: false })) }
+          sx={{ width: "100%" }}
+        >
+          {toast.message}
+        </Alert>
+      </Snackbar>
     </Container>
   );
 }

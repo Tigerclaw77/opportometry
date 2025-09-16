@@ -1,10 +1,13 @@
 {
   "files.exclude": {
-    // "**/package.json": true,
-    // "**/package-lock.json": true,
+    "**/package.json": true,
+    "**/package-lock.json": true,
     // "**/.env": true,
     "**/node_modules": true,
     // "**/.gitignore": true,
-    "**/README.md": true
+    "**/README.md": true,
+    "**.hintrc": true,
+    "**.unimportedrc.json": true,
+    "**z-archive": true,
   }
 }

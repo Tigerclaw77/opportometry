@@ -1,11 +1,13 @@
+// src/components/Login.jsx
 import React, { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { yupResolver } from "@hookform/resolvers/yup";
 import * as Yup from "yup";
 import { useDispatch } from "react-redux";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, Link, useSearchParams } from "react-router-dom";
 import { login as loginRedux } from "../store/authSlice";
 import { fetchUserJobData } from "../store/jobSlice";
+import { getRoleTier } from "../utils/getRoleTier";
 import GlassTextField from "../components/ui/GlassTextField";
 import {
   Button,
@@ -15,8 +17,9 @@ import {
   Container,
   Typography,
   Stack,
+  Alert,
 } from "@mui/material";
-import { supabase } from "../utils/supabaseClient";
+import { supabase, setAuthPersistence } from "../utils/supabaseClient";
 import "../styles/forms.css";
 
 // Validation
@@ -25,14 +28,51 @@ const passwordSchema = Yup.object().shape({
   password: Yup.string().required("Password is required"),
 });
 
+const DEFAULT_COOLDOWN = 60;
+const parseCooldownSeconds = (msg) => {
+  if (!msg) return null;
+  const m = String(msg).match(/after\s+(\d+)\s*seconds?/i);
+  return m ? parseInt(m[1], 10) : null;
+};
+
+const pathForRole = (role) => {
+  const r = String(role || "").toLowerCase();
+  if (!r) return "/profile";
+  return r === "admin"
+    ? "/admin"
+    : r === "recruiter"
+    ? "/recruiter/dashboard"
+    : "/candidate/dashboard";
+};
+
+// Only honor ?next= if it aligns with the user’s role
+const chooseDest = (role, next) => {
+  const r = String(role || "").toLowerCase();
+  if (next) {
+    if (r === "admin" && next.startsWith("/admin")) return next;
+    if (r === "recruiter" && next.startsWith("/recruiter")) return next;
+    if (r === "candidate" && next.startsWith("/candidate")) return next;
+  }
+  return pathForRole(r);
+};
+
 export default function Login() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const nextPath = searchParams.get("next") || null;
 
   const [formError, setFormError] = useState("");
+  const [infoMsg, setInfoMsg] = useState("");
   const [sendingMagic, setSendingMagic] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [canResendVerify, setCanResendVerify] = useState(false);
+
+  const [magicMode, setMagicMode] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  // gate rendering while we check if already authed (prevents “login screen while logged in”)
+  const [redirecting, setRedirecting] = useState(true);
 
   const base = window.location.origin;
 
@@ -53,37 +93,66 @@ export default function Login() {
     } catch {}
   }, [rememberMe]);
 
-  const roleFromUser = (user) =>
-    user?.app_metadata?.role || user?.user_metadata?.role || "candidate";
+  const isValidEmail = (v) => /^\S+@\S+\.\S+$/.test(String(v || "").trim());
 
-  const redirectForRole = (role) => {
-    if (role === "admin") return "/admin";
-    if (role === "recruiter") return "/recruiter/dashboard";
-    return "/candidate/dashboard";
-  };
+  useEffect(() => {
+    if (!resendCooldown) return;
+    const t = setInterval(() => setResendCooldown((n) => Math.max(0, n - 1)), 1000);
+    return () => clearInterval(t);
+  }, [resendCooldown]);
+
+  // 🔁 If a session already exists (or appears), leave /login immediately.
+  useEffect(() => {
+    let mounted = true;
+
+    const redirectIfAuthed = async () => {
+      const { data } = await supabase.auth.getSession();
+      if (!mounted) return;
+      if (data?.session) {
+        const { role } = await getRoleTier();
+        navigate(chooseDest(role, nextPath), { replace: true });
+        return;
+      }
+      setRedirecting(false); // only render form when truly signed out
+    };
+
+    redirectIfAuthed();
+
+    const sub = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session) redirectIfAuthed();
+    });
+
+    const onPageShow = () => redirectIfAuthed(); // handles browser back/forward cache
+    window.addEventListener("pageshow", onPageShow);
+
+    return () => {
+      mounted = false;
+      sub.data?.subscription?.unsubscribe?.();
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, [navigate, nextPath]);
 
   const bootstrapReduxAfterSignIn = async (session) => {
-    const user = session?.user ?? (await supabase.auth.getUser()).data.user;
+    const user = session?.user ?? (await supabase.auth.getUser()).data?.user;
     const token =
-      session?.access_token ||
-      (await supabase.auth.getSession()).data.session?.access_token;
+      session?.access_token || (await supabase.auth.getSession()).data?.session?.access_token;
 
-    const userRole = roleFromUser(user);
+    const { role, tier } = await getRoleTier();
 
     dispatch(
       loginRedux({
-        token,
-        userRole,
+        token: token || null,
+        userRole: role,
         user: {
-          id: user?.id,
-          email: user?.email,
+          id: user?.id || null,
+          email: user?.email || null,
           isVerified: !!user?.email_confirmed_at,
-          ...user?.user_metadata,
+          tier,
+          ...(user?.user_metadata || {}),
         },
       })
     );
 
-    // Stubbed for now—replace with real pulls later
     dispatch(
       fetchUserJobData({
         savedJobs: [],
@@ -93,27 +162,30 @@ export default function Login() {
       })
     );
 
-    navigate(redirectForRole(userRole));
+    // 🚪 Go to intended destination or per-role default (admin → /admin)
+    navigate(chooseDest(role, nextPath), { replace: true });
   };
 
-  // --- Password login
+  // ---- Password login
   const onPasswordLogin = async ({ email, password }) => {
     setFormError("");
+    setInfoMsg("");
     setCanResendVerify(false);
     setSigningIn(true);
     try {
+      // set persistence BEFORE sign-in (Remember Me)
+      setAuthPersistence(rememberMe ? "local" : "none");
+
       const { data, error } = await supabase.auth.signInWithPassword({
-        email,
+        email: String(email).trim().toLowerCase(),
         password,
       });
       if (error) throw error;
+
       await bootstrapReduxAfterSignIn(data.session);
     } catch (err) {
-      console.error("signInWithPassword error:", err);
       const msg = err?.message || "Login failed. Please try again.";
-      if (/confirm|verified|not confirmed/i.test(msg)) {
-        setCanResendVerify(true);
-      }
+      if (/confirm|verified|not confirmed/i.test(msg)) setCanResendVerify(true);
       if (/password|credentials/i.test(msg)) {
         setError("password", { type: "manual", message: msg });
       } else {
@@ -124,44 +196,108 @@ export default function Login() {
     }
   };
 
-  // --- Magic link
+  const handleOtpResponse = (error, successText) => {
+    const raw = error?.message || "";
+    const lowered = raw.toLowerCase();
+
+    if (error && (lowered.includes("only request this after") || lowered.includes("rate"))) {
+      const secs = parseCooldownSeconds(raw) ?? DEFAULT_COOLDOWN;
+      setFormError(`For security purposes, you can only request this after ${secs} seconds.`);
+      setInfoMsg("");
+      setResendCooldown(secs);
+      return;
+    }
+
+    if (
+      error &&
+      (error.status === 400 ||
+        lowered.includes("not found") ||
+        lowered.includes("no user") ||
+        lowered.includes("already"))
+    ) {
+      setFormError("");
+      setInfoMsg(successText);
+      setResendCooldown(DEFAULT_COOLDOWN);
+      return;
+    }
+
+    if (error) throw error;
+
+    setFormError("");
+    setInfoMsg(successText);
+    setResendCooldown(DEFAULT_COOLDOWN);
+  };
+
+  // ---- Magic link
   const sendMagicLink = async () => {
     setFormError("");
-    if (!email || !/^\S+@\S+\.\S+$/.test(email)) {
+    setInfoMsg("");
+
+    if (!isValidEmail(email)) {
       setError("email", { type: "manual", message: "Please enter a valid email" });
       return;
     }
+
     setSendingMagic(true);
     try {
+      // respect Remember Me for OTP return
+      setAuthPersistence(rememberMe ? "local" : "none");
+
       const { error } = await supabase.auth.signInWithOtp({
-        email,
-        options: { emailRedirectTo: `${base}/verify-email` },
+        email: email.trim().toLowerCase(),
+        options: {
+          emailRedirectTo: `${base}/verify-email`,
+          shouldCreateUser: false,
+        },
       });
-      if (error) throw error;
-      alert("Check your inbox for your sign-in link.");
+
+      setMagicMode(true);
+      handleOtpResponse(
+        error,
+        "If an account exists for that email, please check your inbox (and spam folder) shortly for a sign-in link."
+      );
     } catch (err) {
-      console.error("signInWithOtp error:", err);
-      setFormError(err?.message || "Couldn’t send the magic link.");
+      setFormError(err?.message || "Couldn't send the magic link.");
     } finally {
       setSendingMagic(false);
     }
   };
 
-  // --- Resend verification (if password login fails due to unverified email)
+  const resendMagicLink = async () => {
+    if (!isValidEmail(email) || resendCooldown > 0) return;
+    try {
+      setAuthPersistence(rememberMe ? "local" : "none");
+      const { error } = await supabase.auth.signInWithOtp({
+        email: email.trim().toLowerCase(),
+        options: {
+          emailRedirectTo: `${base}/verify-email`,
+          shouldCreateUser: false,
+        },
+      });
+      handleOtpResponse(error, "We’ve re-sent your sign-in link.");
+    } catch (err) {
+      setFormError(err?.message || "Couldn't resend the link.");
+    }
+  };
+
   const resendVerification = async () => {
     try {
       const { error } = await supabase.auth.resend({
         type: "signup",
-        email,
+        email: String(email).trim().toLowerCase(),
         options: { emailRedirectTo: `${base}/verify-email` },
       });
       if (error) throw error;
-      alert("Verification email sent. Please check your inbox.");
+      setInfoMsg("We’ve sent a verification email.");
     } catch (err) {
-      console.error("resend verification error:", err);
-      alert(err?.message || "Could not resend verification email.");
+      setFormError(err?.message || "Could not resend verification email.");
     }
   };
+
+  const magicButtonLabel = resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Resend Magic Link";
+
+  // Don’t render the login form while we’re about to redirect
+  if (redirecting) return null;
 
   return (
     <Container maxWidth="sm">
@@ -171,75 +307,101 @@ export default function Login() {
         </Typography>
 
         {formError && (
-          <Typography color="error" align="center" sx={{ mb: 1 }}>
+          <Alert severity="error" sx={{ mb: 2 }}>
             {formError}
-          </Typography>
+          </Alert>
+        )}
+        {infoMsg && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            {infoMsg}
+          </Alert>
         )}
 
-        <form onSubmit={handleSubmit(onPasswordLogin)} noValidate>
-          <GlassTextField
-            label="Email"
-            type="email"
-            {...register("email")}
-            error={!!errors.email}
-            helperText={errors.email?.message}
-            className="full-width"
-            variant="outlined"
-            margin="normal"
-          />
+        <GlassTextField
+          label="Email"
+          type="email"
+          {...register("email")}
+          error={!!errors.email}
+          helperText={errors.email?.message}
+          className="full-width"
+          variant="outlined"
+          margin="normal"
+        />
 
-          <GlassTextField
-            label="Password"
-            type="password"
-            {...register("password")}
-            error={!!errors.password}
-            helperText={errors.password?.message}
-            className="full-width"
-            variant="outlined"
-            margin="normal"
-          />
+        {!magicMode && (
+          <form onSubmit={handleSubmit(onPasswordLogin)} noValidate>
+            <GlassTextField
+              label="Password"
+              type="password"
+              {...register("password")}
+              error={!!errors.password}
+              helperText={errors.password?.message}
+              className="full-width"
+              variant="outlined"
+              margin="normal"
+            />
 
-          <FormControlLabel
-            control={<Checkbox {...register("rememberMe")} />}
-            label="Remember Me"
-            sx={{ color: "white" }}
-          />
+            <FormControlLabel
+              control={<Checkbox {...register("rememberMe")} />}
+              label="Remember Me"
+              sx={{ color: "white" }}
+            />
 
-          {canResendVerify && (
-            <Typography align="center" sx={{ mt: 1 }}>
-              <Button size="small" onClick={resendVerification}>
-                Resend verification email
+            {canResendVerify && (
+              <Typography align="center" sx={{ mt: 1 }}>
+                <Button size="small" onClick={resendVerification}>
+                  Resend verification email
+                </Button>
+              </Typography>
+            )}
+
+            <Stack direction="row" spacing={2} justifyContent="center" sx={{ mt: 2 }}>
+              <Button type="submit" variant="contained" className="glass-button" disabled={signingIn}>
+                {signingIn ? "Logging in…" : "Log In"}
               </Button>
-            </Typography>
-          )}
 
+              <Button
+                type="button"
+                variant="contained"
+                onClick={sendMagicLink}
+                disabled={sendingMagic}
+                sx={{
+                  bgcolor: "#ffffff",
+                  color: "#0f172a",
+                  border: "1px solid #e5e7eb",
+                  "&:hover": { bgcolor: "#f8fafc" },
+                }}
+              >
+                {sendingMagic ? "Sending…" : "Send Magic Link"}
+              </Button>
+            </Stack>
+
+            <Typography variant="body2" align="center" sx={{ mt: 1.5 }}>
+              <Link to="/forgot-password" style={{ textDecoration: "none", color: "#90caf9" }}>
+                Forgot Password?
+              </Link>
+            </Typography>
+          </form>
+        )}
+
+        {magicMode && (
           <Stack direction="row" spacing={2} justifyContent="center" sx={{ mt: 2 }}>
             <Button
-              type="submit"
-              variant="contained"
-              className="glass-button"
-              disabled={signingIn}
-            >
-              {signingIn ? "Logging in…" : "Log In"}
-            </Button>
-
-            <Button
               type="button"
-              variant="outlined"
-              className="glass-button"
-              onClick={sendMagicLink}
-              disabled={sendingMagic}
+              variant="contained"
+              onClick={resendMagicLink}
+              disabled={!isValidEmail(email) || resendCooldown > 0}
+              sx={{
+                bgcolor: !isValidEmail(email) || resendCooldown > 0 ? "#e5e7eb" : "#ffffff",
+                color: "#0f172a",
+                border: "1px solid #e5e7eb",
+                "&:hover": { bgcolor: "#f8fafc" },
+              }}
             >
-              {sendingMagic ? "Sending…" : "Send Magic Link"}
+              {magicButtonLabel}
             </Button>
           </Stack>
-
-          <Typography variant="body2" align="center" sx={{ mt: 1.5 }}>
-            <Link to="/forgot-password" style={{ textDecoration: "none", color: "#90caf9" }}>
-              Forgot Password?
-            </Link>
-          </Typography>
-        </form>
+        )}
       </Paper>
     </Container>
   );

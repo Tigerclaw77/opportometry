@@ -1,15 +1,32 @@
+// frontend/src/store/notificationsSlice.js
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
-import axiosInstance from "../utils/api";
+import api from "../utils/api";
+
+/**
+ * Normalize possible shapes:
+ * - id vs _id
+ * - isRead vs is_read vs read
+ */
+const normalize = (n) => ({
+  ...n,
+  id: n.id ?? n._id,
+  isRead: n.isRead ?? n.is_read ?? n.read ?? false,
+});
 
 // ✅ GET all notifications
 export const fetchNotifications = createAsyncThunk(
   "notifications/fetchNotifications",
-  async (_, thunkAPI) => {
+  async (_, { rejectWithValue }) => {
     try {
-      const response = await axiosInstance.get("/notifications");
-      return response.data;
+      const res = await api.get("/notifications");
+      const list = Array.isArray(res.data)
+        ? res.data
+        : res.data?.notifications ?? res.data?.items ?? [];
+      return list.map(normalize);
     } catch (err) {
-      return thunkAPI.rejectWithValue(err.response?.data?.message || "Error fetching notifications");
+      return rejectWithValue(
+        err?.response?.data?.message || "Error fetching notifications"
+      );
     }
   }
 );
@@ -17,12 +34,14 @@ export const fetchNotifications = createAsyncThunk(
 // ✅ PATCH one notification as read
 export const markNotificationRead = createAsyncThunk(
   "notifications/markNotificationRead",
-  async (id, thunkAPI) => {
+  async (id, { rejectWithValue }) => {
     try {
-      await axiosInstance.patch(`/notifications/${id}/read`);
+      await api.patch(`/notifications/${id}/read`);
       return id;
     } catch (err) {
-      return thunkAPI.rejectWithValue("Error marking notification as read");
+      return rejectWithValue(
+        err?.response?.data?.message || "Error marking notification as read"
+      );
     }
   }
 );
@@ -30,12 +49,14 @@ export const markNotificationRead = createAsyncThunk(
 // ✅ DELETE one notification
 export const deleteNotification = createAsyncThunk(
   "notifications/deleteNotification",
-  async (id, thunkAPI) => {
+  async (id, { rejectWithValue }) => {
     try {
-      await axiosInstance.delete(`/notifications/${id}`);
+      await api.delete(`/notifications/${id}`);
       return id;
     } catch (err) {
-      return thunkAPI.rejectWithValue("Error deleting notification");
+      return rejectWithValue(
+        err?.response?.data?.message || "Error deleting notification"
+      );
     }
   }
 );
@@ -43,12 +64,14 @@ export const deleteNotification = createAsyncThunk(
 // ✅ PATCH all as read
 export const markAllRead = createAsyncThunk(
   "notifications/markAllRead",
-  async (_, thunkAPI) => {
+  async (_, { rejectWithValue }) => {
     try {
-      await axiosInstance.patch(`/notifications/read-all`);
+      await api.patch("/notifications/read-all");
       return true;
     } catch (err) {
-      return thunkAPI.rejectWithValue("Error marking all as read");
+      return rejectWithValue(
+        err?.response?.data?.message || "Error marking all as read"
+      );
     }
   }
 );
@@ -56,12 +79,14 @@ export const markAllRead = createAsyncThunk(
 // ✅ DELETE all
 export const deleteAllNotifications = createAsyncThunk(
   "notifications/deleteAllNotifications",
-  async (_, thunkAPI) => {
+  async (_, { rejectWithValue }) => {
     try {
-      await axiosInstance.delete(`/notifications`);
+      await api.delete("/notifications");
       return true;
     } catch (err) {
-      return thunkAPI.rejectWithValue("Error deleting all notifications");
+      return rejectWithValue(
+        err?.response?.data?.message || "Error deleting all notifications"
+      );
     }
   }
 );
@@ -78,42 +103,48 @@ const notificationsSlice = createSlice({
     clearNotifications(state) {
       state.items = [];
       state.hasUnreadNotifications = false;
+      state.error = null;
     },
   },
   extraReducers: (builder) => {
     builder
+      // fetch
       .addCase(fetchNotifications.pending, (state) => {
         state.loading = true;
         state.error = null;
       })
       .addCase(fetchNotifications.fulfilled, (state, action) => {
-        state.items = action.payload;
         state.loading = false;
-        state.hasUnreadNotifications = action.payload.some((n) => !n.isRead);
+        state.items = action.payload;
+        state.hasUnreadNotifications = state.items.some((n) => !n.isRead);
       })
       .addCase(fetchNotifications.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload || "Failed to load notifications";
       })
 
+      // mark one read
       .addCase(markNotificationRead.fulfilled, (state, action) => {
         const id = action.payload;
-        const notification = state.items.find((n) => n._id === id);
-        if (notification) notification.isRead = true;
-        state.hasUnreadNotifications = state.items.some((n) => !n.isRead);
+        const n = state.items.find((x) => (x.id ?? x._id) === id);
+        if (n) n.isRead = true;
+        state.hasUnreadNotifications = state.items.some((x) => !x.isRead);
       })
 
+      // delete one
       .addCase(deleteNotification.fulfilled, (state, action) => {
         const id = action.payload;
-        state.items = state.items.filter((n) => n._id !== id);
-        state.hasUnreadNotifications = state.items.some((n) => !n.isRead);
+        state.items = state.items.filter((x) => (x.id ?? x._id) !== id);
+        state.hasUnreadNotifications = state.items.some((x) => !x.isRead);
       })
 
+      // mark all read
       .addCase(markAllRead.fulfilled, (state) => {
-        state.items.forEach((n) => (n.isRead = true));
+        state.items.forEach((x) => (x.isRead = true));
         state.hasUnreadNotifications = false;
       })
 
+      // delete all
       .addCase(deleteAllNotifications.fulfilled, (state) => {
         state.items = [];
         state.hasUnreadNotifications = false;

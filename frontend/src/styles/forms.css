@@ -415,3 +415,100 @@
   gap: 8px;
   margin-top: 8px;
 }
+
+/* Turn text white only when the page is dimmed AND the container opts in */
+body.dim-bg .text-on-dim,
+body.dim-strong .text-on-dim { color: #fff !important; }
+body.dim-bg .text-on-dim .MuiTypography-root,
+body.dim-strong .text-on-dim .MuiTypography-root { color: #fff !important; }
+
+/* ...but any Paper/Card inside that container stays dark-on-light */
+body.dim-bg .text-on-dim .MuiPaper-root,
+body.dim-strong .text-on-dim .MuiPaper-root,
+body.dim-bg .text-on-dim .MuiCard-root,
+body.dim-strong .text-on-dim .MuiCard-root { color: var(--body-text-color) !important; }
+
+body.dim-bg .text-on-dim .MuiPaper-root .MuiTypography-root,
+body.dim-strong .text-on-dim .MuiPaper-root .MuiTypography-root,
+body.dim-bg .text-on-dim .MuiCard-root .MuiTypography-root,
+body.dim-strong .text-on-dim .MuiCard-root .MuiTypography-root { color: var(--body-text-color) !important; }
+
+/* Tables & inputs inside Papers reset to dark as well */
+body.dim-bg .text-on-dim .MuiPaper-root .MuiTableCell-head,
+body.dim-strong .text-on-dim .MuiPaper-root .MuiTableCell-head { color: #1f2937 !important; }
+body.dim-bg .text-on-dim .MuiPaper-root .MuiTableCell-body,
+body.dim-strong .text-on-dim .MuiPaper-root .MuiTableCell-body { color: #111 !important; }
+body.dim-bg .text-on-dim .MuiPaper-root .MuiInputBase-input,
+body.dim-strong .text-on-dim .MuiPaper-root .MuiInputBase-input { color: #111 !important; }
+body.dim-bg .text-on-dim .MuiPaper-root .MuiInputLabel-root,
+body.dim-strong .text-on-dim .MuiPaper-root .MuiInputLabel-root { color: rgba(0,0,0,0.72) !important; }
+
+/* ============================================================
+   GLOBAL FIX (applies to every form wrapped in .glass-form)
+   ============================================================ */
+
+/* A) Label vertical centering without breaking animation */
+.glass-form .MuiInputLabel-outlined {
+  /* not-shrunk (label inside the field) — nudge up 1px */
+  transform: translate(14px, 15px) scale(1) !important;
+}
+.glass-form .MuiInputLabel-outlined.MuiInputLabel-shrink {
+  /* shrunk (floating in notch) — keep typical values so notch aligns */
+  transform: translate(14px, -9px) scale(0.75) !important;
+}
+
+/* B) Kill Chrome's yellow autofill while keeping autocomplete */
+.glass-form input:-webkit-autofill,
+.glass-form input:-webkit-autofill:hover,
+.glass-form input:-webkit-autofill:focus,
+.glass-form input:-webkit-autofill:active,
+.glass-form .MuiOutlinedInput-input:-webkit-autofill,
+.glass-form .MuiOutlinedInput-input:-webkit-autofill:hover,
+.glass-form .MuiOutlinedInput-input:-webkit-autofill:focus,
+.glass-form .MuiOutlinedInput-input:-webkit-autofill:active {
+  -webkit-text-fill-color: #e9eefc !important;   /* match typed color */
+  caret-color: #e9eefc !important;
+  /* paint over Chrome's yellow */
+  box-shadow: 0 0 0 1000px rgba(255, 255, 255, 0.10) inset !important;
+  -webkit-box-shadow: 0 0 0 1000px rgba(255, 255, 255, 0.10) inset !important;
+  transition: background-color 9999s ease-in-out 0s !important;
+  border-radius: 12px !important;
+}
+
+/* (Optional) If you prefer dark ink inside the fields across the app: */
+/*
+.glass-form .MuiOutlinedInput-input,
+.glass-form input,
+.glass-form textarea { color: #111 !important; -webkit-text-fill-color:#111 !important; }
+.glass-form .MuiInputLabel-root, .glass-form .MuiFormHelperText-root { color:#111 !important; }
+*/
+
+/* === FINAL autofill killer (global) === */
+/* Works for native inputs, MUI OutlinedInput's inner input, and all states */
+.glass-form input:-webkit-autofill,
+.glass-form input:-webkit-autofill:hover,
+.glass-form input:-webkit-autofill:focus,
+.glass-form input:-webkit-autofill:active,
+.glass-form textarea:-webkit-autofill,
+.glass-form textarea:-webkit-autofill:hover,
+.glass-form textarea:-webkit-autofill:focus,
+.glass-form textarea:-webkit-autofill:active,
+.glass-form .MuiOutlinedInput-input:-webkit-autofill,
+.glass-form .MuiOutlinedInput-input:-webkit-autofill:hover,
+.glass-form .MuiOutlinedInput-input:-webkit-autofill:focus,
+.glass-form .MuiOutlinedInput-input:-webkit-autofill:active {
+  /* paint over Chrome's yellow */
+  box-shadow: 0 0 0 1000px rgba(255,255,255,0.10) inset !important;
+  -webkit-box-shadow: 0 0 0 1000px rgba(255,255,255,0.10) inset !important;
+
+  /* make sure the paint stays inside the capsule */
+  background-clip: padding-box !important;
+  border-radius: 12px !important;
+
+  /* keep your ink */
+  -webkit-text-fill-color: #e9eefc !important;
+  caret-color: #e9eefc !important;
+
+  /* keep Chrome from animating its own bg back in */
+  transition: background-color 9999s ease-in-out 0s !important;
+}

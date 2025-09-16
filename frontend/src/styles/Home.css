@@ -54,16 +54,17 @@ body {
   color: var(--text-dark);
 }
 
-.content-veil {
+.home .content-veil {
   position: absolute;
   top: 0;
   left: 0;
   width: 100%;
-  height: 90px;
+  height: 290px;
   background: rgba(255, 255, 255, 0.3);
-  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
   z-index: -1;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
 }
 
 .banner-text-upper {
@@ -80,18 +81,56 @@ body {
 }
 
 .banner-text-lower {
+  display: block;
   text-align: center;
   font-size: 1.1rem;
   font-weight: 500;
   color: var(--text-light);
-  margin-bottom: 10px;
+  margin: 0 auto 10px;
   padding: 0 1rem;
-  max-width: 700px;
+  max-width: 1100px;
   animation: fadeIn 1s ease-out;
   text-shadow: 1px 1px 2px rgba(255, 255, 255, 0.2);
   line-height: 1.4;
   letter-spacing: 0.4px;
+  /* word-break: keep-all;
+  overflow-wrap: anywhere; */
 }
+
+.banner-text-lower.roles{
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:center;
+  column-gap: 1.1rem;     /* horizontal spacing */
+  row-gap:.35rem;         /* vertical spacing */
+  margin: 0 auto 10px;
+  max-width: 1100px;
+}
+
+.banner-text-lower.roles span{
+  white-space:nowrap;
+}
+
+.banner-text-lower.roles span + span {
+  padding-left: 0.9em; /* space reserved for the dot */
+  text-indent: -0.9em; /* hang into the reserved space */
+}
+.banner-text-lower.roles span + span::before{
+  content:"•";
+  margin: 0 .55rem 0 0;    /* space after the dot */
+  opacity:.95;
+}
+
+.banner-text-lower.roles span.line-start::before{
+  content:"";              /* no dot */
+  margin:0;
+}
+
+/* .banner-text-lower .dot {
+  white-space: normal;
+  display: inline-block;
+  margin: 0 0.4em;
+} */
 
 @keyframes fadeIn {
   from {
@@ -166,8 +205,8 @@ body {
     width: 250px;
     text-align: center;
     background: rgba(255, 255, 255, 0.08);
-    backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
     color: #fff;
     font-size: 16px;
     font-weight: 600;
@@ -225,25 +264,154 @@ body {
   }
 }
 
-
-/* Page dimmer sits between the background and your UI */
-.bg-dimmer{
-  position:fixed;
-  inset:0;
-  pointer-events:none;
-  opacity:0;
-  transition: opacity .35s ease;
-  z-index: 3;                         /* Put your main content above this */
-  background: rgba(8,10,14,.68);
+.bg-dimmer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  z-index: 3;
+  background: rgba(8, 10, 14, 0.68);
 }
-.bg-dimmer::after{
-  content:"";
-  position:absolute; inset:0;
-  background: radial-gradient(120% 120% at 50% 0%, rgba(0,0,0,.18), transparent 60%);
+.bg-dimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    120% 120% at 50% 0%,
+    rgba(0, 0, 0, 0.18),
+    transparent 60%
+  );
 }
 
 /* When active, fade in */
-body.dim-bg .bg-dimmer{ opacity:1; }
+body.dim-bg .bg-dimmer {
+  opacity: 1;
+}
 
 /* Ensure the content layer is above the dimmer */
-#root, .site-shell, .jobs-page { position:relative; z-index:4; }
+#root,
+.site-shell,
+.jobs-page {
+  position: relative;
+  z-index: 4;
+}
+
+@media (max-width: 480px) {
+  .banner-text-lower {
+    font-size: 1rem;
+    line-height: 1.3;
+    letter-spacing: 0.2px;
+  }
+
+  .banner-text-lower.roles {
+    gap: 0.25rem 0.6rem;
+  }
+}
+
+/* =========================================================
+   Flip to white ONLY inside glass panels on dimmed pages
+   (does NOT touch header, logo, or light modals)
+   ========================================================= */
+
+/* Heavier dim variant (optional — if you use body.dim-strong) */
+body.dim-strong .bg-dimmer {
+  opacity: 1;
+  background: rgba(8, 10, 14, 0.82);
+}
+body.dim-strong .bg-dimmer::after {
+  background: radial-gradient(120% 120% at 50% 0%, rgba(0,0,0,0.28), transparent 60%);
+}
+
+/* Panel text color */
+body.dim-bg .glass-form,
+body.dim-strong .glass-form {
+  color: #fff;
+}
+
+/* Headings & Typography inside panel */
+body.dim-bg .glass-form .MuiTypography-root,
+body.dim-strong .glass-form .MuiTypography-root {
+  color: #fff !important;
+}
+
+/* Inputs inside panel */
+body.dim-bg .glass-form .MuiInputLabel-root,
+body.dim-strong .glass-form .MuiInputLabel-root {
+  color: rgba(255,255,255,0.92) !important;
+}
+
+body.dim-bg .glass-form .MuiInputBase-input,
+body.dim-strong .glass-form .MuiInputBase-input {
+  color: #fff !important;
+}
+
+body.dim-bg .glass-form .MuiInputBase-input::placeholder,
+body.dim-strong .glass-form .MuiInputBase-input::placeholder {
+  color: rgba(255,255,255,0.7) !important;
+}
+
+/* Helper / error text */
+body.dim-bg .glass-form .MuiFormHelperText-root,
+body.dim-strong .glass-form .MuiFormHelperText-root {
+  color: rgba(255,255,255,0.88) !important;
+}
+
+/* Outlined borders */
+body.dim-bg .glass-form .MuiOutlinedInput-notchedOutline,
+body.dim-strong .glass-form .MuiOutlinedInput-notchedOutline {
+  border-color: rgba(255,255,255,0.6) !important;
+}
+body.dim-bg .glass-form .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline,
+body.dim-strong .glass-form .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline {
+  border-color: #fff !important;
+}
+
+/* Chrome autofill inside panel */
+body.dim-bg .glass-form input:-webkit-autofill,
+body.dim-strong .glass-form input:-webkit-autofill {
+  -webkit-text-fill-color: #fff !important;
+  transition: background-color 9999s ease-in-out 0s;
+  box-shadow: 0 0 0px 1000px rgba(255,255,255,0.02) inset;
+}
+
+
+/* Make specific blocks render white only when the page is dimmed */
+body.dim-bg .text-on-dim,
+body.dim-strong .text-on-dim {
+  color: #fff !important;
+}
+
+/* Common MUI children inside those blocks */
+body.dim-bg .text-on-dim .MuiTypography-root,
+body.dim-strong .text-on-dim .MuiTypography-root {
+  color: #fff !important;
+}
+
+body.dim-bg .text-on-dim .MuiTableCell-root,
+body.dim-strong .text-on-dim .MuiTableCell-root {
+  color: #fff;
+  border-color: rgba(255,255,255,0.25);
+}
+
+body.dim-bg .text-on-dim .MuiSvgIcon-root,
+body.dim-strong .text-on-dim .MuiSvgIcon-root {
+  color: #fff;
+}
+
+/* Keep light cards/papers untouched even if they’re inside the same section */
+body.dim-bg .text-on-dim .MuiPaper-root,
+body.dim-strong .text-on-dim .MuiPaper-root {
+  color: inherit; /* the Paper/card decides its own text color */
+}
+
+/* Make specific blocks render white only when the page is dimmed */
+body.dim-bg .text-on-dim,
+body.dim-strong .text-on-dim {
+  color: #fff !important;
+}
+
+body.dim-bg .text-on-dim .MuiTypography-root,
+body.dim-strong .text-on-dim .MuiTypography-root {
+  color: #fff !important;
+}

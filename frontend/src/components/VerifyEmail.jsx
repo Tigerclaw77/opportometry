@@ -1,63 +1,107 @@
-// src/components/VerifyEmail.jsx
+// frontend/src/pages/VerifyEmail.jsx
 import React, { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Container, Paper, Typography, Button, CircularProgress } from "@mui/material";
-import { useNavigate, useLocation } from "react-router-dom";
+import { useDispatch } from "react-redux";
 import { supabase } from "../utils/supabaseClient";
-import "../styles/forms.css";
+import api from "../utils/api";
+import { login as loginRedux } from "../store/authSlice";
+
+function redirectForRole(role) {
+  if (role === "admin") return "/admin";
+  if (role === "recruiter") return "/recruiter/dashboard";
+  return "/candidate/dashboard";
+}
 
 export default function VerifyEmail() {
-  const [msg, setMsg] = useState("Verifying…");
-  const [ok, setOk] = useState(false);
   const navigate = useNavigate();
-  const location = useLocation();
+  const dispatch = useDispatch();
+  const [phase, setPhase] = useState("loading"); // loading | success | nocode | error
+  const [message, setMessage] = useState("");
 
   useEffect(() => {
     let mounted = true;
     (async () => {
-      try {
-        // Exchange code in the URL for a session (works for confirm + magic-link)
-        const { error } = await supabase.auth.exchangeCodeForSession(window.location.href);
-        if (error) throw error;
+      const url = new URL(window.location.href);
+      const code = url.searchParams.get("code");
 
-        const { data } = await supabase.auth.getSession();
-        if (!mounted) return;
-
-        if (data.session) {
-          setOk(true);
-          setMsg("You're signed in. You're good to go!");
-        } else {
-          setOk(false);
-          setMsg("Link processed, but no session found. Try logging in again.");
+      if (!code) {
+        // If already signed in, just hydrate and go
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (sessionData?.session?.user) {
+          try {
+            const me = await api.get("/auth/me");
+            if (!mounted) return;
+            dispatch(loginRedux({ userRole: me.data.role, user: me.data, token: null }));
+            navigate(redirectForRole(me.data.role), { replace: true });
+            return;
+          } catch {
+            // fall through to “nocode”
+          }
         }
+        if (!mounted) return;
+        setPhase("nocode");
+        setMessage("This page expects a verification link. Please check your email or log in.");
+        return;
+      }
+
+      // Exchange code -> session
+      const { error } = await supabase.auth.exchangeCodeForSession(window.location.href);
+      if (error) {
+        if (!mounted) return;
+        setPhase("error");
+        setMessage(
+          error.message ||
+            "This verification link is invalid or has expired. If you've already confirmed, try logging in."
+        );
+        return;
+      }
+
+      // Hydrate from backend
+      try {
+        const me = await api.get("/auth/me");
+        if (!mounted) return;
+        dispatch(loginRedux({ userRole: me.data.role, user: me.data, token: null }));
+        setPhase("success");
+        setMessage("Email verified! Redirecting…");
+        setTimeout(() => {
+          navigate(redirectForRole(me.data.role), { replace: true });
+        }, 600);
       } catch (e) {
         if (!mounted) return;
-        setOk(false);
-        setMsg(e.message || "Invalid or expired link.");
+        setPhase("error");
+        setMessage("Verification succeeded, but we couldn't fetch your profile. Please try logging in.");
       }
     })();
-    return () => {
-      mounted = false;
-    };
-  }, [location.key]);
+
+    return () => { mounted = false; };
+  }, [dispatch, navigate]);
 
   return (
     <Container maxWidth="sm">
-      <Paper elevation={5} className="glass-form">
-        <Typography variant="h4" align="center" gutterBottom>
-          Email Verification
-        </Typography>
-        <Typography align="center" sx={{ my: 2 }}>
-          {msg === "Verifying…" ? <CircularProgress /> : msg}
-        </Typography>
+      <Paper elevation={5} className="glass-form" style={{ textAlign: "center" }}>
+        <Typography variant="h4" gutterBottom>Email Verification</Typography>
 
-        {ok ? (
-          <Button variant="contained" className="glass-button" fullWidth onClick={() => navigate("/")}>
-            Continue
-          </Button>
-        ) : (
-          <Button variant="outlined" className="glass-button" fullWidth onClick={() => navigate("/login")}>
-            Back to Login
-          </Button>
+        {phase === "loading" && (
+          <Typography sx={{ my: 2 }}>
+            <CircularProgress />
+          </Typography>
+        )}
+
+        {(phase === "success" || phase === "error" || phase === "nocode") && (
+          <>
+            <Typography color={phase === "error" ? "error" : "inherit"} sx={{ my: 2 }}>
+              {message}
+            </Typography>
+            <Button
+              variant="outlined"
+              onClick={() => navigate("/login")}
+              className="glass-button"
+              sx={{ mt: 1 }}
+            >
+              Back to Login
+            </Button>
+          </>
         )}
       </Paper>
     </Container>

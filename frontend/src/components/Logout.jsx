@@ -1,41 +1,54 @@
 import { useEffect } from "react";
 import { useDispatch } from "react-redux";
-import { logout } from "../store/authSlice";
-import { useNavigate } from "react-router-dom";
+import { logout as logoutAction } from "../store/authSlice";
+import { supabase, clearAuthPersistence } from "../utils/supabaseClient";
 
-const Logout = () => {
+export default function Logout() {
   const dispatch = useDispatch();
-  const navigate = useNavigate();
 
   useEffect(() => {
-    dispatch(logout()); // ✅ Clears Redux state
-    localStorage.removeItem("user"); // ✅ Removes persistent login
-    sessionStorage.removeItem("user"); // ✅ Removes temporary login
+    let cancelled = false;
 
-    // ✅ Set timeout to redirect after 5 seconds
-    const timeout = setTimeout(() => {
-      navigate("/login");
-    }, 5000);
+    (async () => {
+      try {
+        // Supabase sign-out (both scopes if supported)
+        try {
+          await supabase.auth.signOut({ scope: "local" });
+        } catch {
+          await supabase.auth.signOut();
+        }
+        try {
+          await supabase.auth.signOut({ scope: "global" });
+        } catch {
+          /* ignore if not supported */
+        }
+      } catch {
+        /* ignore */
+      }
 
-    // ✅ Cleanup function to cancel redirect if user leaves early
-    return () => clearTimeout(timeout);
-  }, [dispatch, navigate]);
+      // Reset persistence + scrub any sb-* keys from both storages
+      try {
+        clearAuthPersistence();
+      } catch {
+        /* ignore */
+      }
+
+      // Clear your Redux/app state last
+      if (!cancelled) {
+        dispatch(logoutAction());
+        window.location.replace("/login");
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [dispatch]);
 
   return (
     <div style={{ padding: "2rem", textAlign: "center" }}>
       <h2>You have been logged out.</h2>
-      <p>Redirecting to login page in 5 seconds...</p>
-      <p>
-        If not redirected,{" "}
-        <span
-          onClick={() => navigate("/login")}
-          style={{ color: "#1976d2", cursor: "pointer", textDecoration: "underline" }}
-        >
-          click here to log in
-        </span>.
-      </p>
+      <p>Redirecting to login…</p>
     </div>
   );
-};
-
-export default Logout;
+}
